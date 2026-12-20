@@ -38,6 +38,16 @@ void zmk_split_role_note_central_conn(struct bt_conn *conn);
 bool zmk_split_role_switch_pending(void);
 void zmk_split_role_set_switch_pending(void);
 
+/* Switch the persisted mode (and, with set_profile, the host profile) and reboot into it. Runs
+ * the switch from the system work queue; the running role is fixed until the reboot. Returns
+ * -EBUSY while a previous switch is still in flight. */
+int zmk_split_role_request_mode(enum zmk_split_mode mode, bool set_profile, uint8_t profile);
+
+#if CONFIG_ZMK_SPLIT_ROLE_DYNAMIC_FALLBACK_MS > 0
+/* Start the no-dongle fallback timer if this half runs in dongle mode (see mode_fallback.c). */
+void zmk_split_mode_fallback_arm(void);
+#endif
+
 #else
 
 static inline bool zmk_split_role_is_central(void) {

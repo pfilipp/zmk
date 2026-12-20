@@ -8,9 +8,6 @@
 
 #include <zephyr/device.h>
 #include <zephyr/kernel.h>
-#include <zephyr/sys/reboot.h>
-#include <zephyr/bluetooth/bluetooth.h> /* bt_le_scan_stop / bt_le_adv_stop */
-#include <zephyr/bluetooth/conn.h>
 #include <zephyr/logging/log.h>
 
 #include <drivers/behavior.h>
@@ -35,66 +32,6 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #if DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT)
 
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_DYNAMIC)
-
-/* Leave the BLE callback that delivered the command; the switch work persists, drops links and
- * reboots. */
-#define SWITCH_DELAY_MS 100
-/* Time for the disconnects to go out on air before the reboot. */
-#define REBOOT_DELAY_MS 300
-
-/* Request captured at key press, acted on from the system work queue. */
-static enum zmk_split_mode pending_mode;
-static bool pending_profile_set;
-static uint8_t pending_profile;
-
-static void reboot_work_cb(struct k_work *work) {
-    LOG_INF("Rebooting into new split mode");
-    sys_reboot(SYS_REBOOT_WARM);
-}
-
-static K_WORK_DELAYABLE_DEFINE(reboot_work, reboot_work_cb);
-
-static void disconnect_conn(struct bt_conn *conn, void *data) {
-    bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
-}
-
-static void switch_work_cb(struct k_work *work) {
-    int err;
-
-    if (pending_profile_set) {
-        err = zmk_ble_prof_select_persist(pending_profile);
-        if (err) {
-            LOG_ERR("Failed to select host profile %d (%d); mode switch aborted", pending_profile,
-                    err);
-            return;
-        }
-    }
-
-    err = zmk_split_role_set_mode(pending_mode);
-    if (err) {
-        LOG_ERR("Failed to persist split mode %d (%d); mode switch aborted", pending_mode, err);
-        return;
-    }
-
-    /* Block every advertising/scanning restart that the disconnects would otherwise trigger,
-     * and stop whatever is running now so nothing connects inside the reboot window. */
-    zmk_split_role_set_switch_pending();
-    err = bt_le_scan_stop();
-    if (err && err != -EALREADY) {
-        LOG_DBG("Scan stop: %d", err);
-    }
-    err = bt_le_adv_stop();
-    if (err && err != -EALREADY) {
-        LOG_DBG("Advertising stop: %d", err);
-    }
-
-    bt_conn_foreach(BT_CONN_TYPE_LE, disconnect_conn, NULL);
-    LOG_INF("Split mode -> %s, rebooting shortly",
-            pending_mode == ZMK_SPLIT_MODE_DONGLE ? "dongle" : "standalone");
-    k_work_schedule(&reboot_work, K_MSEC(REBOOT_DELAY_MS));
-}
-
-static K_WORK_DELAYABLE_DEFINE(switch_work, switch_work_cb);
 
 static int handle_pressed(struct zmk_behavior_binding *binding,
                           struct zmk_behavior_binding_event event) {
@@ -121,15 +58,12 @@ static int handle_pressed(struct zmk_behavior_binding *binding,
         return ZMK_BEHAVIOR_OPAQUE;
     }
 
-    if (k_work_delayable_is_pending(&switch_work) || k_work_delayable_is_pending(&reboot_work)) {
+    int err = zmk_split_role_request_mode(requested, host_cmd, binding->param2);
+    if (err == -EBUSY) {
         LOG_DBG("Mode switch already in progress");
-        return ZMK_BEHAVIOR_OPAQUE;
+    } else if (err) {
+        LOG_ERR("Failed to request split mode %d (%d)", requested, err);
     }
-
-    pending_mode = requested;
-    pending_profile_set = host_cmd;
-    pending_profile = binding->param2;
-    k_work_schedule(&switch_work, K_MSEC(SWITCH_DELAY_MS));
     return ZMK_BEHAVIOR_OPAQUE;
 }
 

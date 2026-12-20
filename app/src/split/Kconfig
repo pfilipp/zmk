@@ -19,6 +19,23 @@ config ZMK_SPLIT_ROLE_DYNAMIC
       with the &split_mode behavior, which reboots the device. Meant for a half
       that is sometimes a dongle's peripheral and sometimes the central itself.
 
+config ZMK_SPLIT_ROLE_DYNAMIC_FALLBACK_MS
+    int "Fall back to standalone mode after this long without the dongle (0 = never)"
+    depends on ZMK_SPLIT_ROLE_DYNAMIC
+    default 0
+    help
+      In dongle mode, when the known dongle has not been connected for this
+      many milliseconds (after boot, wake or a dropped link), persist
+      standalone mode with host profile
+      ZMK_SPLIT_ROLE_DYNAMIC_FALLBACK_PROFILE and reboot into it. Without
+      this, a half in dongle mode has no way out when the dongle is away,
+      because it runs no keymap. Never fires before a dongle was learned.
+
+config ZMK_SPLIT_ROLE_DYNAMIC_FALLBACK_PROFILE
+    int "Host profile selected by the no-dongle fallback"
+    depends on ZMK_SPLIT_ROLE_DYNAMIC
+    default 0
+
 config ZMK_SPLIT_CENTRAL_MODE_GATE
     bool "Dongle-side gate for a dynamic-role peripheral"
     depends on ZMK_SPLIT_ROLE_CENTRAL && !ZMK_SPLIT_ROLE_DYNAMIC
